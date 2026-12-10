@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JFL 28 points wildcard: live</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f6f7f9,#121417);--card:light-dark(#fff,#1b1e23);--ink:light-dark(#1a1d21,#e8eaed);--mut:light-dark(#5b6470,#9aa3ae);--line:light-dark(#e3e6ea,#2c3036);--head:light-dark(#f0f2f5,#22262c);--lead:light-dark(#eaf5ec,#1d3324);--acc:light-dark(#2f7d43,#5cc27a);--live:light-dark(#b25e00,#f0a040)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+.w{max-width:1120px;margin:0 auto;padding:24px 16px 60px}
+h1{font-size:clamp(22px,4vw,30px);line-height:1.1;margin:0 0 6px}
+.sub{color:var(--mut);margin:0 0 16px;max-width:760px}
+.bar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:0 0 14px;color:var(--mut);font-size:13px}
+button{font:inherit;font-size:14px;padding:8px 14px;min-height:40px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:6px;cursor:pointer}
+button:focus-visible,tr.t:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--card)}
+table{width:100%;border-collapse:collapse}
+th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line);white-space:nowrap}
+th{background:var(--head);font-size:12px;font-weight:600;color:var(--mut);vertical-align:bottom;white-space:normal}
+th:nth-child(2),td:nth-child(2){text-align:left;white-space:normal;min-width:150px}
+tr.t{cursor:pointer}
+tr.lead td{background:var(--lead)}
+td.n{font-variant-numeric:tabular-nums}
+.b{font-weight:700}
+.opp{font-weight:400;color:var(--mut);font-size:12px}
+.pbar{display:inline-block;width:64px;height:8px;background:var(--line);border-radius:4px;vertical-align:middle;margin-left:8px;overflow:hidden}
+.pbar i{display:block;height:100%;background:var(--acc)}
+tr.det td{background:var(--bg);padding:6px 10px 12px 30px;text-align:left}
+.pl td{border:none;padding:2px 14px 2px 0;text-align:left;font-size:13px}
+.pl td.n{text-align:right}
+.st-pre{color:var(--mut)}.st-in{color:var(--live);font-weight:600}.st-post{color:var(--acc)}
+.inj{color:#c0392b;font-weight:600}
+.note{color:var(--mut);font-size:13px;margin-top:14px;max-width:900px}
+.err{background:light-dark(#fdecec,#3a1c1c);border:1px solid light-dark(#f3b9b9,#6b2c2c);padding:8px 12px;border-radius:6px;margin:0 0 12px}
+.warn{background:light-dark(#fff6e0,#3a3016);border:1px solid light-dark(#f0d38a,#6b5a26);padding:8px 12px;border-radius:6px;margin:0 0 12px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<div class="w">
+<h1>JFL 28 points wildcard: live</h1>
+<p class="sub">The sixth playoff seed goes to the team with the most total points among the seven teams not seeded 1-5. Week 14 is the final regular-season week. Scores come straight from ESPN and refresh every 30 seconds.</p>
+<div class="bar"><span id="upd">Loading…</span><button id="ref" type="button">Refresh now</button></div>
+<div id="msg"></div>
+<div class="scroll" id="tab"></div>
+<p class="note" id="note"></p>
+</div>
+<script>
+{
+  const LID = 1361349772, SEASON = 2026, WEEK = 14, REFRESH_S = 30, BASE_REFRESH_S = 300, TEAM_SD = 20.977, SIMS = 20000;
+  const SEEDED = { 7: '#1', 24: '#2', 1: '#3', 5: '#4', 4: '#5' }; // seeds 1-5 clinched after Week 13
+  const B = `https://lm-api-reads.fantasy.espn.com/apis/v3/games/ffl/seasons/${SEASON}/segments/0/leagues/${LID}`;
+  const SLOT = { 0: 'QB', 2: 'RB', 3: 'RB/WR', 4: 'WR', 5: 'WR/TE', 6: 'TE', 7: 'OP', 16: 'D/ST', 17: 'K', 23: 'FLEX' };
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const f1 = x => x.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const f2 = x => x.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const get = (q, f) => fetch(B + q + (q.includes('?') ? '&' : '?') + '_=' + Date.now(), { cache: 'no-store', headers: f ? { 'x-fantasy-filter': JSON.stringify(f) } : {} })
+    .then(r => { if (!r.ok) throw new Error(r.status === 401 ? 'ESPN refused the request (401): the league may no longer be public' : `ESPN error ${r.status}`); return r.json(); });
+  const open = new Set();
+  let running = false, nextAt = 0, baseCache = null, baseAt = 0, lastData = null;
+
+  function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+  async function getBase() {
+    if (baseCache && Date.now() - baseAt < BASE_REFRESH_S * 1000) return baseCache;
+    const S = await get('?view=mMatchupScore');
+    const base = {};
+    for (const g of S.schedule) for (const side of ['home', 'away']) {
+      const h = g[side]; if (!h) continue;
+      if (g.matchupPeriodId < WEEK) base[h.teamId] = (base[h.teamId] || 0) + (+h.totalPoints || 0);
+    }
+    baseCache = base; baseAt = Date.now(); return base;
+  }
+
+  async function load() {
+    if (running) return; running = true;
+    try {
+      const filt = { schedule: { filterMatchupPeriodIds: { value: [WEEK] } } };
+      const [L, base, X0, SB] = await Promise.all([
+        get('?view=mTeam&view=mStatus'),
+        getBase(),
+        get(`?view=mBoxscore&view=mScoreboard&scoringPeriodId=${WEEK}`, filt),
+        fetch(`https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard?seasontype=2&week=${WEEK}&dates=${SEASON}&_=${Date.now()}`, { cache: 'no-store' }).then(r => r.json()),
+      ]);
+      let X = X0;
+      if (!X.schedule || !X.schedule.some(g => g.matchupPeriodId === WEEK)) X = await get(`?view=mBoxscore&view=mScoreboard&scoringPeriodId=${WEEK}`);
+      lastData = { L, base, X, SB }; render();
+    } catch (e) {
+      $('#msg').innerHTML = `<div class="err">${esc(e.message)}. Retrying in ${REFRESH_S} s.</div>`;
+    } finally { nextAt = Date.now() + REFRESH_S * 1000; running = false; }
+  }
+
+  function render() {
+    const { L, base, X, SB } = lastData;
+    const gs = {};
+    for (const e of SB.events || []) {
+      const st = e.status, c = e.competitions[0];
+      let rem, lab;
+      if (st.type.state === 'pre') { rem = 1; lab = new Date(e.date).toLocaleString('en-US', { weekday: 'short', hour: 'numeric', minute: '2-digit' }); }
+      else if (st.type.state === 'post') { rem = 0; lab = 'Final'; }
+      else {
+        const [m, s] = String(st.displayClock || '0:00').split(':').map(Number);
+        const el = Math.min(3600, (st.period - 1) * 900 + (900 - (m * 60 + s)));
+        rem = st.period > 4 ? 0.02 : Math.max(0.02, 1 - el / 3600);
+        lab = st.type.shortDetail || `Q${st.period} ${st.displayClock}`;
+      }
+      for (const x of c.competitors) gs[+x.team.id] = { state: st.type.state, rem, lab, abbr: x.team.abbreviation, t: +new Date(e.date) };
+    }
+    const wk = {}, opp = {};
+    for (const g of X.schedule.filter(g => g.matchupPeriodId === WEEK)) for (const [a, b] of [['home', 'away'], ['away', 'home']]) {
+      const h = g[a]; opp[h.teamId] = g[b] && g[b].teamId;
+      const st = ((h.rosterForCurrentScoringPeriod || {}).entries || []).filter(e => e.lineupSlotId !== 20 && e.lineupSlotId !== 21).map(e => {
+        const p = e.playerPoolEntry.player; let pj = 0;
+        for (const s of p.stats || []) if (s.statSourceId === 1 && s.scoringPeriodId === WEEK && s.seasonId === SEASON) pj = +s.appliedTotal;
+        const g2 = gs[p.proTeamId] || { state: 'none', rem: 0, lab: 'No game', t: 0 };
+        return { name: p.fullName, slot: SLOT[e.lineupSlotId] || e.lineupSlotId, pts: +e.playerPoolEntry.appliedStatTotal || 0, pj, g: g2, inj: p.injuryStatus && p.injuryStatus !== 'ACTIVE' ? p.injuryStatus : '' };
+      });
+      const live = +h.totalPointsLive || 0, proj = Math.max(live, +h.totalProjectedPointsLive || live);
+      const pjSum = st.reduce((a, s) => a + s.pj, 0), remPj = st.reduce((a, s) => a + s.pj * s.g.rem, 0);
+      wk[h.teamId] = { live, proj, st, share: pjSum > 0 ? remPj / pjSum : 0, toPlay: st.filter(s => s.g.state === 'pre').length, inPlay: st.filter(s => s.g.state === 'in').length, final: g.winner !== 'UNDECIDED' };
+    }
+    const name = {}, rec = {}, warn = [];
+    for (const t of L.teams) {
+      name[t.id] = t.name.replace(/^\*|\*$/g, '').trim();
+      const r = t.record.overall; rec[t.id] = `${r.wins}-${r.losses}${r.ties ? '-' + r.ties : ''}`;
+      const w = wk[t.id];
+      if (!(w && w.final) && Math.abs(base[t.id] - r.pointsFor) > 0.05) warn.push(`${name[t.id]}: Weeks 1-${WEEK - 1} sum ${f2(base[t.id])} vs ESPN points-for ${f2(r.pointsFor)}`);
+    }
+    const rows = L.teams.map(t => t.id).filter(id => !SEEDED[id]).map(id => {
+      const w = wk[id] || { live: 0, proj: 0, st: [], share: 0, toPlay: 0, inPlay: 0 };
+      return { id, w, base: base[id], now: base[id] + w.live, projTot: base[id] + w.proj, sd: TEAM_SD * Math.sqrt(w.share) };
+    });
+    const wins = new Map(rows.map(r => [r.id, 0]));
+    if (rows.every(r => r.sd === 0)) { const m = Math.max(...rows.map(r => r.now)); for (const r of rows) if (r.now === m) wins.set(r.id, SIMS); }
+    else for (let i = 0; i < SIMS; i++) {
+      let best = -1e9, bid = null;
+      for (const r of rows) { const v = r.base + r.w.proj + (r.sd ? r.sd * gauss() : 0); if (v > best) { best = v; bid = r.id; } }
+      wins.set(bid, wins.get(bid) + 1);
+    }
+    rows.sort((a, b) => b.now - a.now || b.projTot - a.projTot);
+    const lead = rows[0].now;
+    const pct = n => { const p = 100 * n / SIMS; return p >= 99.95 && p < 100 ? '>99.9%' : p > 0 && p < 0.1 ? '<0.1%' : p.toFixed(1) + '%'; };
+    let h = `<table><tr><th>#</th><th>Team</th><th>Record</th><th>Points through Wk ${WEEK - 1}</th><th>Wk ${WEEK} live</th><th>Total now</th><th>Behind leader</th><th>Wk ${WEEK} projected (ESPN live)</th><th>Projected total</th><th>Starters yet to play / playing</th><th>Sixth-seed chance (est.)</th></tr>`;
+    rows.forEach((r, i) => {
+      const p = wins.get(r.id) / SIMS;
+      h += `<tr class="t${i === 0 ? ' lead' : ''}" data-id="${r.id}" tabindex="0" aria-expanded="${open.has(r.id)}"><td>${i + 1}</td><td class="b">${open.has(r.id) ? '▾' : '▸'} ${esc(name[r.id])}<div class="opp">vs ${esc(name[opp[r.id]] || '')}</div></td><td>${esc(rec[r.id])}</td>`
+        + `<td class="n">${f2(r.base)}</td><td class="n">${f2(r.w.live)}</td><td class="n b">${f2(r.now)}</td><td class="n">${i === 0 ? '—' : '−' + f2(lead - r.now)}</td>`
+        + `<td class="n">${f1(r.w.proj)}</td><td class="n">${f1(r.projTot)}</td><td class="n">${r.w.toPlay} / ${r.w.inPlay}</td>`
+        + `<td class="n b">${pct(wins.get(r.id))}<span class="pbar"><i style="width:${(100 * p).toFixed(1)}%"></i></span></td></tr>`;
+      if (open.has(r.id)) {
+        const pl = [...r.w.st].sort((a, b) => (b.g.state === 'in') - (a.g.state === 'in') || (a.g.state === 'post') - (b.g.state === 'post') || a.g.t - b.g.t || b.pj - a.pj).map(s =>
+          `<tr><td>${esc(s.slot)}</td><td>${esc(s.name)}${s.inj ? ` <span class="inj">${esc(s.inj[0])}</span>` : ''}</td><td>${esc(s.g.abbr || '')}</td><td class="st-${esc(s.g.state)}">${esc(s.g.lab)}</td><td class="n">${f2(s.pts)} pts</td><td class="n">proj ${f1(s.pj)}</td></tr>`).join('');
+        h += `<tr class="det"><td colspan="11"><table class="pl">${pl}</table></td></tr>`;
+      }
+    });
+    $('#tab').innerHTML = h + '</table>';
+    document.querySelectorAll('tr.t').forEach(tr => {
+      const tog = () => { const id = +tr.dataset.id; open.has(id) ? open.delete(id) : open.add(id); render(); const n = document.querySelector(`tr.t[data-id="${id}"]`); if (n) n.focus(); };
+      tr.onclick = tog; tr.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); tog(); } };
+    });
+    $('#msg').innerHTML = warn.length ? `<div class="warn">Points check mismatch: ${esc(warn.join('; '))}</div>` : '';
+    const seeded = Object.entries(SEEDED).sort((a, b) => a[1].localeCompare(b[1])).map(([id, s]) => `${s} ${esc(name[id])}`).join(', ');
+    $('#note').innerHTML = `Seeded and not eligible: ${seeded}. "Points through Wk ${WEEK - 1}" is the sum of each team's Weeks 1-${WEEK - 1} scores, checked against ESPN's points-for. `
+      + `"Wk ${WEEK} projected" is ESPN's live projection: actual points for players whose games are over, projections for the rest. `
+      + `Sixth-seed chance is an estimate from ${SIMS.toLocaleString('en-US')} simulations of the points still to be scored: each team's remaining points are drawn around ESPN's live projection with a spread of ${TEAM_SD} points per full game, scaled by the share of its projected points not yet played (from the NFL game clocks). Select a team to see its starters.`;
+    $('#upd').dataset.t = new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+  }
+
+  $('#ref').onclick = () => load();
+  setInterval(() => {
+    const t = $('#upd').dataset.t, s = Math.max(0, Math.round((nextAt - Date.now()) / 1000));
+    $('#upd').textContent = t ? `Updated ${t} · next refresh in ${s} s` : 'Loading…';
+    if (Date.now() >= nextAt && !running && !document.hidden) load();
+  }, 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden && Date.now() >= nextAt) load(); });
+  load();
+}
+</script>
+</body>
+</html>
